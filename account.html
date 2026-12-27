@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+  <meta name="googlebot" content="noindex, nofollow">
+  <meta name="theme-color" content="#001f6b">
+  <title>Account · Cyberville</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/account.css">
+  <script src="/js/account.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Cyberville home">
+      <img src="/assets/logo-mark.png" alt="" width="36" height="36">
+      <span>Cyberville <small>Account</small></span>
+    </a>
+    <div class="topbar-actions">
+      <span id="syncNote" class="sync-note" hidden></span>
+      <button type="button" id="logoutBtn" class="btn btn-ghost" hidden>Lock</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- PIN gate -->
+    <section id="loginView" class="login-wrap">
+      <form id="loginForm" class="card login-card" autocomplete="off">
+        <span class="lock-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+        </span>
+        <h1>Cyberville account</h1>
+        <p class="muted">Enter your PIN to open the books.</p>
+        <label for="pin">PIN</label>
+        <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="16" placeholder="••••" required>
+        <button type="submit" class="btn btn-primary btn-block" id="loginBtn">Unlock</button>
+        <p id="loginError" class="form-error" role="alert" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <!-- App -->
+    <section id="appView" hidden>
+      <nav class="tabs" id="tabs" aria-label="Sections">
+        <button data-tab="overview" class="tab is-active">Overview</button>
+        <button data-tab="jobs" class="tab">Jobs</button>
+        <button data-tab="renewals" class="tab">Renewals <span id="renewBadge" class="badge" hidden></span></button>
+        <button data-tab="spend" class="tab">Expenditures</button>
+        <button data-tab="settings" class="tab">Settings</button>
+      </nav>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="panel"></div>
+    </section>
+  </main>
+
+  <dialog id="dlg" class="dlg"></dialog>
+</body>
+</html>

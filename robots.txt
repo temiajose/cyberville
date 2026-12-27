@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
+Disallow: /account
+Disallow: /mails
+Disallow: /api/
 
 Sitemap: https://www.cyberville.tech/sitemap.xml
