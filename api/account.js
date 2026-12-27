@@ -124,17 +124,26 @@ function findExpense(state, id) {
   return e;
 }
 
-function cleanExpense(input, existing) {
+function cleanExpense(input, existing, state) {
   const recipient = text(input.recipient, 120);
   if (!recipient) throw new ValidationError('Recipient is required');
+  const jobId = text(input.jobId, 40);
+  if (jobId && state && !state.jobs.some((j) => j.id === jobId)) throw new ValidationError('The linked job does not exist');
+  const date = isoDate(input.date, 'Date', { required: true });
+  const dueDate = isoDate(input.dueDate, 'Due date');
+  if (dueDate && dueDate < date) throw new ValidationError('Due date cannot be before the expense date');
   return {
     id: existing?.id,
-    date: isoDate(input.date, 'Date', { required: true }),
+    date, dueDate,
     category: text(input.category, 80) || 'General',
     recipient,
     particulars: text(input.particulars, 200),
+    reference: text(input.reference, 80),
+    method: store.pick(input.method, store.PAY_METHODS, ''),
+    jobId,
+    recurring: store.pick(input.recurring, store.RECURRING, 'None'),
     total: money(input.total, 'Total cost', { required: true }),
-    notes: text(input.notes, 500),
+    notes: text(input.notes, 1000),
     payments: existing?.payments || [],
     archived: Boolean(existing?.archived),
   };
@@ -151,7 +160,7 @@ async function jobSave(body) {
     clean.id = nextId(`CVT-${new Date().getUTCFullYear()}`, state.jobs.map((j) => j.id));
     const initial = body.initialPayment ? money(body.initialPayment, 'Initial payment') : 0;
     if (initial > clean.billed) throw new ValidationError('Initial payment cannot exceed the amount billed');
-    if (initial > 0) clean.payments.push({ amount: initial, date: todayISO(), note: 'Initial payment' });
+    if (initial > 0) clean.payments.push({ amount: initial, date: isoDate(body.initialDate || todayISO(), 'Payment date', { required: true }), method: store.pick(body.initialMethod, store.PAY_METHODS, 'Cash'), reference: text(body.initialReference, 80), note: 'Deposit / initial payment' });
     state.jobs.push(clean);
     return { id: clean.id };
   });
@@ -179,12 +188,12 @@ async function setArchived(kind, body) {
 async function expenseSave(body) {
   return store.mutate('expense saved', (state) => {
     const existing = body.id ? findExpense(state, String(body.id)) : null;
-    const clean = cleanExpense(body, existing);
+    const clean = cleanExpense(body, existing, state);
     if (existing) { Object.assign(existing, { ...clean, id: existing.id }); return { id: existing.id }; }
     clean.id = nextId(`EXP-${new Date().getUTCFullYear()}`, state.expenses.map((e) => e.id));
     const initial = body.initialPayment ? money(body.initialPayment, 'Initial payment') : 0;
     if (initial > clean.total) throw new ValidationError('Initial payment cannot exceed the total cost');
-    if (initial > 0) clean.payments.push({ amount: initial, date: clean.date, note: 'Initial payment' });
+    if (initial > 0) clean.payments.push({ amount: initial, date: clean.date, method: store.pick(body.initialMethod, store.PAY_METHODS, 'Cash'), reference: text(body.initialReference, 80), note: 'Initial payment' });
     state.expenses.push(clean);
     return { id: clean.id };
   });
@@ -208,7 +217,8 @@ async function renewalPay(body) {
     const job = findJob(state, String(body.id));
     state.renewals = state.renewals || {};
     const dueDate = store.addYears(job.orderDate, (state.renewals[job.id] || []).length + 1);
-    state.renewals[job.id] = [...(state.renewals[job.id] || []), { dueDate, paidOn, amount, note: text(body.note, 120) }];
+    state.renewals[job.id] = [...(state.renewals[job.id] || []), { dueDate, paidOn, amount, method: store.pick(body.method, store.PAY_METHODS, 'Cash'), reference: text(body.reference, 80), note: text(body.note, 120) }];
+    if (state.reminders) delete state.reminders[job.id];
     return { id: job.id, renewedThrough: dueDate };
   });
 }
@@ -222,6 +232,22 @@ async function renewalUndo(body) {
   });
 }
 
+async function renewalRemind(body) {
+  const date = isoDate(body.date || todayISO(), 'Date', { required: true });
+  return store.mutate('renewal reminder logged', (state) => {
+    const job = findJob(state, String(body.id));
+    state.reminders = state.reminders || {};
+    const cur = state.reminders[job.id] || { count: 0 };
+    state.reminders[job.id] = { date, count: cur.count + 1 };
+    return { id: job.id };
+  });
+}
+
+async function settingsSave(body) {
+  const clean = store.cleanSettings(body || {});
+  return store.mutate('settings saved', (state) => { state.settings = clean; return {}; });
+}
+
 function sanitizeImport(data) {
   if (!data || typeof data !== 'object' || !Array.isArray(data.jobs) || !Array.isArray(data.expenses)) {
     throw new ValidationError('That file is not a Cyberville account export');
@@ -231,23 +257,26 @@ function sanitizeImport(data) {
     const clean = cleanJob(j, { id: text(j.id, 40) });
     clean.id = text(j.id, 40);
     if (!clean.id) throw new ValidationError('Every job needs an ID');
-    clean.payments = (Array.isArray(j.payments) ? j.payments : []).map((p) => ({ amount: money(p.amount, 'Payment', { required: true }), date: isoDate(p.date, 'Payment date', { required: true }), note: text(p.note, 120) }));
+    clean.payments = (Array.isArray(j.payments) ? j.payments : []).map((p) => ({ amount: money(p.amount, 'Payment', { required: true }), date: isoDate(p.date, 'Payment date', { required: true }), method: store.pick(p.method, store.PAY_METHODS, 'Cash'), reference: text(p.reference, 80), note: text(p.note, 120) }));
     clean.archived = Boolean(j.archived);
     return clean;
   });
   const expenses = data.expenses.map((e) => {
-    const clean = cleanExpense(e, { id: text(e.id, 40) });
+    const clean = cleanExpense(e, { id: text(e.id, 40) }, null);
     clean.id = text(e.id, 40);
     if (!clean.id) throw new ValidationError('Every expense needs an ID');
-    clean.payments = (Array.isArray(e.payments) ? e.payments : []).map((p) => ({ amount: money(p.amount, 'Payment', { required: true }), date: isoDate(p.date, 'Payment date', { required: true }), note: text(p.note, 120) }));
+    clean.payments = (Array.isArray(e.payments) ? e.payments : []).map((p) => ({ amount: money(p.amount, 'Payment', { required: true }), date: isoDate(p.date, 'Payment date', { required: true }), method: store.pick(p.method, store.PAY_METHODS, 'Cash'), reference: text(p.reference, 80), note: text(p.note, 120) }));
     clean.archived = Boolean(e.archived);
     return clean;
   });
   const renewals = {};
   for (const [id, list] of Object.entries(data.renewals || {})) {
-    if (Array.isArray(list)) renewals[text(id, 40)] = list.map((r) => ({ dueDate: isoDate(r.dueDate, 'Renewal due', { required: true }), paidOn: isoDate(r.paidOn, 'Renewal paid', { required: true }), amount: money(r.amount, 'Renewal amount'), note: text(r.note, 120) }));
+    if (Array.isArray(list)) renewals[text(id, 40)] = list.map((r) => ({ dueDate: isoDate(r.dueDate, 'Renewal due', { required: true }), paidOn: isoDate(r.paidOn, 'Renewal paid', { required: true }), amount: money(r.amount, 'Renewal amount'), method: store.pick(r.method, store.PAY_METHODS, 'Cash'), reference: text(r.reference, 80), note: text(r.note, 120) }));
   }
-  return { jobs, expenses, renewals };
+  const reminders = {};
+  for (const [id, r] of Object.entries(data.reminders || {})) if (r && typeof r === 'object') reminders[text(id, 40)] = { date: isoDate(r.date, 'Reminder date', { required: true }), count: Math.max(0, Math.min(999, Math.round(Number(r.count) || 1))) };
+  const settings = data.settings && typeof data.settings === 'object' ? store.cleanSettings(data.settings) : null;
+  return { jobs, expenses, renewals, reminders, settings };
 }
 
 async function importData(body) {
@@ -258,6 +287,8 @@ async function importData(body) {
     state.jobs = clean.jobs;
     state.expenses = clean.expenses;
     state.renewals = clean.renewals;
+    state.reminders = clean.reminders;
+    if (clean.settings) state.settings = clean.settings;
     return { jobs: clean.jobs.length, expenses: clean.expenses.length };
   });
 }
@@ -300,7 +331,7 @@ module.exports = async function handler(req, res) {
     if (method === 'GET' && action === 'export') {
       const state = await store.loadState();
       res.setHeader('Content-Disposition', `attachment; filename="cyberville-account-${todayISO()}.json"`);
-      return res.status(200).json({ exportedAt: new Date().toISOString(), jobs: state.jobs, expenses: state.expenses, renewals: state.renewals });
+      return res.status(200).json({ exportedAt: new Date().toISOString(), jobs: state.jobs, expenses: state.expenses, renewals: state.renewals, reminders: state.reminders || {}, settings: state.settings || {} });
     }
 
     if (method === 'POST') {
@@ -308,7 +339,7 @@ module.exports = async function handler(req, res) {
       const table = {
         'job-save': jobSave, 'job-payment': jobPayment, 'job-archive': (b) => setArchived('job', b),
         'expense-save': expenseSave, 'expense-payment': expensePayment, 'expense-archive': (b) => setArchived('expense', b),
-        'renewal-pay': renewalPay, 'renewal-undo': renewalUndo, import: importData,
+        'renewal-pay': renewalPay, 'renewal-undo': renewalUndo, 'renewal-remind': renewalRemind, 'settings-save': settingsSave, import: importData,
       };
       if (table[action]) return res.status(200).json({ ok: true, ...(await table[action](body)) });
     }

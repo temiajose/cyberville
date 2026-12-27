@@ -41,6 +41,7 @@ export default {
       const stub = env.ACCOUNT.get(env.ACCOUNT.idFromName('main'));
       return stub.fetch(request);
     }
+    if (url.pathname === '/') return Response.redirect(new URL('/account', url).toString(), 302);
     if (url.pathname === '/account' || url.pathname === '/account/') {
       const page = await env.ASSETS.fetch(new Request(new URL('/account.html', url), request));
       const h = new Headers(page.headers);

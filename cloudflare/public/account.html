@@ -12,6 +12,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/account.css">
+  <script src="/js/account-charts.js" defer></script>
+  <script src="/js/account-pdf.js" defer></script>
   <script src="/js/account.js" defer></script>
 </head>
 <body>
@@ -46,9 +48,10 @@
     <section id="appView" hidden>
       <nav class="tabs" id="tabs" aria-label="Sections">
         <button data-tab="overview" class="tab is-active">Overview</button>
+        <button data-tab="analytics" class="tab">Analytics</button>
         <button data-tab="jobs" class="tab">Jobs</button>
         <button data-tab="renewals" class="tab">Renewals <span id="renewBadge" class="badge" hidden></span></button>
-        <button data-tab="spend" class="tab">Expenditures</button>
+        <button data-tab="spend" class="tab">Expenses</button>
         <button data-tab="settings" class="tab">Settings</button>
       </nav>
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
