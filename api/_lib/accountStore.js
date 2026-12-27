@@ -42,7 +42,11 @@ async function redis(cmd) {
 
 const devFile = () => path.join(process.cwd(), '.data', 'account.json');
 
+// Cloudflare Durable Object storage: the Worker sets globalThis.__ACCOUNT_DO = ctx.storage
+const doStorage = () => globalThis.__ACCOUNT_DO || null;
+
 function storageMode() {
+  if (doStorage()) return 'durable';
   if (process.env.ACCOUNT_DEV_STORE === 'file') return 'file';
   return restConfig() ? 'redis' : 'none';
 }
@@ -61,7 +65,7 @@ async function loadState() {
   if (mode === 'file') {
     try { return JSON.parse(fs.readFileSync(devFile(), 'utf8')); } catch { return emptyState(); }
   }
-  const raw = await redis(['GET', DOC_KEY]);
+  const raw = mode === 'durable' ? await doStorage().get(DOC_KEY) : await redis(['GET', DOC_KEY]);
   if (!raw) return emptyState();
   const state = JSON.parse(raw);
   return { ...emptyState(), ...state };
@@ -75,6 +79,13 @@ async function saveState(state, label) {
   if (storageMode() === 'file') {
     fs.mkdirSync(path.dirname(devFile()), { recursive: true });
     fs.writeFileSync(devFile(), json);
+    return state;
+  }
+  if (storageMode() === 'durable') {
+    const st = doStorage();
+    const backups = ((await st.get(BACKUP_KEY)) || []);
+    backups.unshift(json);
+    await st.put({ [DOC_KEY]: json, [BACKUP_KEY]: backups.slice(0, BACKUP_KEEP) });
     return state;
   }
   await redis(['SET', DOC_KEY, json]);

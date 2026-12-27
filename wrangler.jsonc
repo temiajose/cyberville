@@ -1,0 +1,18 @@
+{
+  // Cyberville /account on Cloudflare: Worker + static assets + one Durable Object (the books).
+  "name": "cyberville-account",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./cloudflare/public",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "AccountDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountDO"] }],
+  "observability": { "enabled": true }
+  // Secrets (never commit): npx wrangler secret put ACCOUNT_PIN_HASH ; npx wrangler secret put ACCOUNT_SESSION_SECRET
+  // To serve at cyberville.tech/account add a route once www/apex are proxied through Cloudflare.
+}
