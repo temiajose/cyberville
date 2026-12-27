@@ -5,11 +5,11 @@
   const $ = (id) => document.getElementById(id);
   let data = null;
   let tab = 'overview';
-  const ui = { jobQ: '', jobFilter: 'active', jobService: '', jobSort: 'new', renewQ: '', renewFilter: 'all', expQ: '', expFilter: 'active', expCat: '' };
+  const ui = { range: 'all', jobQ: '', jobFilter: 'active', jobService: '', jobSort: 'new', renewQ: '', renewFilter: 'all', expQ: '', expFilter: 'active', expCat: '' };
 
   // ---------- helpers ----------
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const usd = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const usd = (n) => { const v = Number(n || 0); return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
   const pct = (n) => (n === null || n === undefined ? '–' : `${n > 0 ? '+' : ''}${Number(n).toFixed(1)}%`);
   const fdate = (iso) => (iso ? new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–');
   const digits = (s) => String(s || '').replace(/[^\d]/g, '');
@@ -85,38 +85,24 @@
   const emptyBooks = () => `<div class="card empty"><b>The books are empty.</b><br>Add your first job, or import your existing data in Settings.<br><br><button class="btn btn-primary" data-act="new-job">Add a job</button></div>`;
 
   // ---------- overview ----------
-  function trendChart(a, { title }) {
-    const s = a.series, f = a.forecast;
-    const pad = (arr) => arr.concat(f.months.map(() => null));
-    const trendLine = a.trend.invoiced.fit.concat(f.invoiced);
-    return C.chart({
-      title, labels: s.months, futureLabels: f.months,
-      series: [
-        { type: 'bar', name: 'Invoiced', color: '#9ec5f4', values: pad(s.invoiced) },
-        { type: 'bar', name: 'Cash collected', color: '#087443', values: pad(s.cashIn) },
-        { type: 'line', name: 'Trend', color: '#b54708', dash: true, values: trendLine },
-      ],
-    }) + C.legend([{ name: 'Invoiced', color: '#9ec5f4' }, { name: 'Cash collected', color: '#087443' }, { name: 'Linear trend + 3-month forecast', color: '#b54708', dash: true }]);
-  }
-
   function overview() {
-    const t = data.totals, a = data.analytics, k = a.kpis;
+    const t = data.totals, a = data.analytics, k = a.kpis, sm = a.summary;
     if (!data.jobs.length && !data.expenses.length) return emptyBooks();
     const alerts = data.alerts.length ? data.alerts.slice(0, 8).map(alertHtml).join('') : '<div class="empty">Nothing needs attention right now.</div>';
-    const slopeTxt = k.slopeInvoiced >= 0 ? `Trending up ${usd(k.slopeInvoiced)} per month` : `Trending down ${usd(-k.slopeInvoiced)} per month`;
+    const rev = C.trendLine({ title: 'Actual revenue per month with trendline', labels: a.series.months, values: a.series.revenue, color: '#087443', name: 'Actual revenue' });
     return `
       <div class="kpis">
+        ${kpi('Actual revenue', usd(sm.actualRevenue), 'Cash received so far', 'good')}
+        ${kpi('Actual profit', usd(sm.actualProfit), 'After costs and operating spend', sm.actualProfit >= 0 ? 'good' : 'bad')}
+        ${kpi('Money outside', usd(sm.outside), `${sm.outsideShare.toFixed(0)}% of invoiced is unpaid`, sm.outside > 0 ? 'bad' : '')}
         ${kpi('Total invoiced', usd(t.invoiced), `${data.jobs.filter((j) => !j.archived).length} jobs`)}
-        ${kpi('Cash collected', usd(t.collected), `${k.collectionRate.toFixed(0)}% of invoiced`, 'good')}
-        ${kpi('Receivables', usd(t.receivables), 'Still owed to you', t.receivables > 0 ? 'bad' : '')}
-        ${kpi('Realized profit', usd(t.realizedProfit), `Projected ${usd(t.projectedProfit)}`, 'good')}
         ${kpi('Project expenses', usd(t.projectExpenses))}
         ${kpi('Operating costs paid', usd(t.opDisbursed), `${usd(t.opPayables)} still payable`)}
-        ${kpi('Net after operating', usd(t.netAfterOperating), 'Realized profit − operating paid', t.netAfterOperating >= 0 ? 'good' : 'bad')}
+        ${kpi('Profit still outside', usd(sm.profitOutside), 'Unlocks as clients pay')}
         ${kpi('Yearly renewals', usd(t.renewalsYearly), `${t.renewalsTracked} websites & apps`)}
       </div>
       <div class="kpis" style="margin-top:10px">${kpi('In progress', t.activeProjects)}${kpi('Pending', t.pendingProjects)}${kpi('Delivered', t.completed)}${kpi('Open alerts', data.alerts.length, '', data.alerts.some((x) => x.level === 'danger') ? 'bad' : '')}</div>
-      <div class="card chart" style="margin-top:12px"><h2>Revenue trend</h2><p class="muted" style="margin:2px 0 6px;font-size:13px">${esc(slopeTxt)}${k.momInvoiced === null ? '' : ` · this month vs last ${esc(pct(k.momInvoiced))}`}</p>${trendChart(a, { title: 'Invoiced and collected per month with trend' })}</div>
+      <div class="card chart" style="margin-top:12px"><h2>Actual revenue trend</h2><p class="muted" style="margin:2px 0 6px;font-size:13px">${esc(slopeText(rev.slope))} · full detail in Analytics</p>${rev.svg}</div>
       <div class="two" style="margin-top:12px">
         ${card('Needs attention', alerts + (data.alerts.length > 8 ? `<p class="muted" style="margin:10px 0 0;font-size:13px">+ ${data.alerts.length - 8} more in Jobs, Renewals and Expenses</p>` : ''))}
         ${card('Revenue by service', C.hbars(data.byCategory.map((c) => ({ label: c.service, sub: `${c.jobs} job${c.jobs === 1 ? '' : 's'}`, a: c.invoiced, b: c.collected, text: usd(c.invoiced) }))))}
@@ -124,66 +110,94 @@
   }
 
   // ---------- analytics ----------
+  const slopeText = (v) => (Math.abs(v) < 0.5 ? 'Flat trend' : v > 0 ? `Trending up about ${usd(v)} a month` : `Trending down about ${usd(-v)} a month`);
+  const slopeTag = (v, goodUp = true) => { const up = v > 0.5, dn = v < -0.5; const good = goodUp ? up : dn, bad = goodUp ? dn : up; return `<span class="trendtag ${good ? 'up' : bad ? 'down' : ''}">${up ? '▲' : dn ? '▼' : '►'} ${esc(slopeText(v))}</span>`; };
+
   function analytics() {
     if (!data.jobs.length) return emptyBooks();
-    const a = data.analytics, s = a.series, k = a.kpis, f = a.forecast;
-    const pad = (arr) => arr.concat(f.months.map(() => null));
-    const profitChart = C.chart({
-      title: 'Profit per month with trend', labels: s.months, futureLabels: f.months,
-      series: [
-        { type: 'bar', name: 'Profit', color: '#087443', negColor: '#b42318', values: pad(s.profit) },
-        { type: 'line', name: 'Trend', color: '#b54708', dash: true, values: a.trend.profit.fit.concat(f.profit) },
-      ],
-    }) + C.legend([{ name: 'Profit (invoiced − project and operating costs)', color: '#087443' }, { name: 'Trend', color: '#b54708', dash: true }]);
-    const revChart = C.chart({
-      title: 'Invoiced with moving average', labels: s.months, futureLabels: f.months,
-      series: [
-        { type: 'bar', name: 'Invoiced', color: '#9ec5f4', values: pad(s.invoiced) },
-        { type: 'line', name: '3-month average', color: '#0069e0', values: pad(a.ma.invoiced) },
-        { type: 'line', name: 'Linear trend', color: '#b54708', dash: true, values: a.trend.invoiced.fit.concat(f.invoiced) },
-      ],
-    }) + C.legend([{ name: 'Invoiced', color: '#9ec5f4' }, { name: '3-month average', color: '#0069e0' }, { name: 'Linear trend and forecast', color: '#b54708', dash: true }]);
-    const cashChart = C.chart({
-      title: 'Cash in and cumulative', labels: s.months,
-      series: [
-        { type: 'bar', name: 'Cash in', color: '#087443', values: s.cashIn },
-        { type: 'bar', name: 'Renewals', color: '#5fd5f2', values: s.renewalIn },
-        { type: 'line', name: 'Cumulative cash', color: '#001f6b', values: a.cumulative },
-      ],
-    }) + C.legend([{ name: 'Job payments', color: '#087443' }, { name: 'Renewal income', color: '#5fd5f2' }, { name: 'Cumulative cash', color: '#001f6b' }]);
-    const costChart = C.chart({
-      title: 'Costs per month', labels: s.months,
-      series: [{ type: 'bar', name: 'Project costs', color: '#f0a35e', values: s.projectCost }, { type: 'bar', name: 'Operating costs', color: '#7a8da6', values: s.opCost }],
-    }) + C.legend([{ name: 'Project costs', color: '#f0a35e' }, { name: 'Operating costs', color: '#7a8da6' }]);
+    const a = data.analytics, S = a.series, sm = a.summary, k = a.kpis;
+    const total = S.months.length;
+    const n = ui.range === 'all' ? total : Math.min(total, Number(ui.range));
+    const sl = (arr) => arr.slice(total - n);
+    const months = sl(S.months);
+    const V = {}; ['invoiced', 'revenue', 'profit', 'outside', 'costShare', 'opPaid', 'jobCash', 'renewalIn', 'cumInvoiced', 'cumRevenue', 'cumProfit'].forEach((key) => { V[key] = sl(S[key]); });
+    const cost = V.costShare.map((v, i) => Math.round((v + V.opPaid[i]) * 100) / 100);
+    const tot = (arr) => Math.round(arr.reduce((x, y) => x + y, 0) * 100) / 100;
+    const rangeLabel = ui.range === 'all' ? 'All time' : `Last ${n} month${n === 1 ? '' : 's'}`;
+    const best = V.revenue.length ? V.revenue.indexOf(Math.max(...V.revenue)) : -1;
+
+    const cRev = C.trendLine({ title: 'Actual revenue', labels: months, values: V.revenue, color: '#087443', name: 'Actual revenue', avg: true });
+    const cProf = C.trendLine({ title: 'Actual profit', labels: months, values: V.profit, color: '#0069e0', name: 'Actual profit', avg: true });
+    const cOut = C.trendLine({ title: 'Money outside', labels: months, values: V.outside, color: '#b42318', name: 'Money outside (end of month)' });
+    const inv = C.linreg(V.invoiced), col = C.linreg(V.jobCash);
+    const cInv = C.chart({ title: 'Invoiced and collected', labels: months, series: [
+      { type: 'line', name: 'Invoiced', color: '#7a8da6', values: V.invoiced },
+      { type: 'line', name: 'Collected', color: '#087443', values: V.jobCash },
+      { type: 'line', name: 'Invoiced trend', color: '#7a8da6', dash: true, values: inv.fit },
+      { type: 'line', name: 'Collected trend', color: '#087443', dash: true, values: col.fit },
+    ] }) + C.legend([{ name: 'Invoiced', color: '#7a8da6' }, { name: 'Collected', color: '#087443' }, { name: 'Dashed lines are trendlines', color: '#b54708', dash: true }]);
+    const cCum = C.chart({ title: 'Running totals', labels: months, series: [
+      { type: 'line', name: 'Invoiced to date', color: '#7a8da6', values: V.cumInvoiced },
+      { type: 'line', name: 'Revenue to date', color: '#087443', values: V.cumRevenue },
+      { type: 'line', name: 'Profit to date', color: '#0069e0', values: V.cumProfit },
+    ] }) + C.legend([{ name: 'Invoiced to date', color: '#7a8da6' }, { name: 'Revenue to date', color: '#087443' }, { name: 'Profit to date', color: '#0069e0' }]);
+    const cCost = C.trendLine({ title: 'Costs paid', labels: months, values: cost, color: '#d97706', name: 'Costs paid' });
+
     const ag = a.aging;
     const agingRows = [['0–30 days', ag.current], ['31–60 days', ag.d31], ['61–90 days', ag.d61], ['90+ days', ag.d90]].map(([label, v]) => ({ label, a: v, text: usd(v) }));
+    const flow = [
+      ['Invoiced to clients', sm.invoiced, ''],
+      ['Collected from jobs', sm.jobCash, 'good'],
+      ['+ Renewals collected', sm.renewalCollected, 'good'],
+      ['= Actual revenue', sm.actualRevenue, 'total'],
+      ['− Cost of the work collected', -sm.costOfSales, ''],
+      ['− Operating costs paid', -sm.opDisbursed, ''],
+      ['= Actual profit', sm.actualProfit, 'total'],
+      ['Money outside (unpaid by clients)', sm.outside, 'bad'],
+      ['Profit locked in that money', sm.profitOutside, ''],
+    ];
+    const ledger = months.map((m, i) => `<tr><td>${esc(C.monthLabel(m))}</td><td>${usd(V.invoiced[i])}</td><td>${usd(V.revenue[i])}</td><td>${usd(cost[i])}</td><td class="${V.profit[i] < 0 ? 'neg' : ''}">${usd(V.profit[i])}</td><td>${usd(V.outside[i])}</td></tr>`).reverse().join('');
+    const rangeSel = `<select id="range" aria-label="Period"><option value="all"${ui.range === 'all' ? ' selected' : ''}>All time</option><option value="12"${ui.range === '12' ? ' selected' : ''}>Last 12 months</option><option value="6"${ui.range === '6' ? ' selected' : ''}>Last 6 months</option><option value="3"${ui.range === '3' ? ' selected' : ''}>Last 3 months</option></select>`;
+    const chartCard = (title, c, tag, note = '') => `<div class="card chart"><h2>${esc(title)}</h2><p class="muted" style="margin:4px 0 6px;font-size:13px">${tag}${note ? ' ' + esc(note) : ''}</p>${c.svg || c}</div>`;
+
     return `
-      <div class="kpis">
-        ${kpi('Average job value', usd(k.avgJobValue))}
+      <div class="toolbar"><div><h2 style="margin:0;font-size:18px">Analytics</h2><p class="muted" style="margin:2px 0 0;font-size:13px">Actual means cash that has really come in, not just invoiced.</p></div>${rangeSel}</div>
+      <div class="kpis hero">
+        ${kpi('Actual revenue', usd(sm.actualRevenue), 'All time · cash received', 'good')}
+        ${kpi('Actual profit', usd(sm.actualProfit), `${sm.actualMargin.toFixed(1)}% of revenue`, sm.actualProfit >= 0 ? 'good' : 'bad')}
+        ${kpi('Money outside', usd(sm.outside), `${sm.outsideShare.toFixed(0)}% of ${usd(sm.invoiced)} invoiced`, sm.outside > 0 ? 'bad' : 'good')}
+      </div>
+      <div class="kpis" style="margin-top:10px">
+        ${kpi(`Revenue · ${rangeLabel}`, usd(tot(V.revenue)))}
+        ${kpi(`Profit · ${rangeLabel}`, usd(tot(V.profit)), '', tot(V.profit) >= 0 ? 'good' : 'bad')}
+        ${kpi(`Invoiced · ${rangeLabel}`, usd(tot(V.invoiced)))}
+        ${kpi(`Costs paid · ${rangeLabel}`, usd(tot(cost)))}
         ${kpi('Collection rate', k.collectionRate.toFixed(1) + '%', 'Collected ÷ invoiced', k.collectionRate >= 80 ? 'good' : 'bad')}
-        ${kpi('Gross margin', k.grossMargin.toFixed(1) + '%', 'After project expenses', 'good')}
-        ${kpi('Delivered rate', k.deliveredRate.toFixed(0) + '%', 'Jobs delivered')}
-        ${kpi('Invoiced this month', usd(k.thisMonthInvoiced), `vs last month ${pct(k.momInvoiced)}`)}
-        ${kpi('Cash this month', usd(k.thisMonthCash))}
-        ${kpi('Revenue trend', (k.slopeInvoiced >= 0 ? '+' : '−') + usd(Math.abs(k.slopeInvoiced)), 'per month, linear fit', k.slopeInvoiced >= 0 ? 'good' : 'bad')}
-        ${kpi('Renewal income to date', usd(k.renewalRevenueLifetime))}
+        ${kpi('Average days to pay', sm.avgDaysToPay === null ? '–' : sm.avgDaysToPay + ' days', 'Order to payment')}
+        ${kpi('Profit still outside', usd(sm.profitOutside), 'Arrives as clients pay')}
+        ${kpi('Best month', best >= 0 ? C.monthLabel(months[best]) : '–', best >= 0 ? usd(V.revenue[best]) + ' revenue' : '')}
       </div>
-      <div class="card chart" style="margin-top:12px"><h2>Revenue: monthly, average and trend</h2>${revChart}</div>
+      <div class="card" style="margin-top:12px"><h2>Where every dollar stands</h2><div class="flow">${flow.map(([l, v, c]) => `<div class="flow-row ${c}"><span>${esc(l)}</span><strong class="${v < 0 ? 'neg' : ''}">${v < 0 ? '−' + usd(-v) : usd(v)}</strong></div>`).join('')}</div></div>
+      <div style="margin-top:12px">${chartCard('Actual revenue', cRev, slopeTag(cRev.slope), '· cash in each month, with a straight trendline through it')}</div>
+      <div style="margin-top:12px">${chartCard('Actual profit', cProf, slopeTag(cProf.slope), '· cash received less the cost of that work and operating payments')}</div>
+      <div style="margin-top:12px">${chartCard('Money outside', cOut, slopeTag(cOut.slope, false), '· what clients still owe at each month end')}</div>
+      <div style="margin-top:12px">${chartCard('Invoiced and collected', cInv, slopeTag(inv.slope) + ' ' + slopeTag(col.slope))}</div>
+      <div style="margin-top:12px">${chartCard('Running totals', cCum, '')}</div>
+      <div style="margin-top:12px">${chartCard('Costs paid', cCost, slopeTag(cCost.slope, false), '· project costs on collected work plus operating payments')}</div>
+      <div style="margin-top:12px">${card('Money outside by age', C.hbars(agingRows, { color: '#b42318' }) + (a.agingJobs.length ? `<div style="margin-top:14px">${a.agingJobs.map((j) => `<div class="mini-row"><span>${esc(j.customer)} <small class="muted">${esc(j.id)}</small></span><strong>${usd(j.balance)} · ${j.age}d</strong></div>`).join('')}</div>` : '<p class="muted">Nothing outstanding. Every client has paid.</p>'))}</div>
+      <div class="card" style="margin-top:12px"><h2>Month by month</h2><div class="tbl" style="margin-top:8px"><table><thead><tr><th>Month</th><th>Invoiced</th><th>Actual revenue</th><th>Costs paid</th><th>Actual profit</th><th>Outside</th></tr></thead><tbody>${ledger}</tbody><tfoot><tr><td>${esc(rangeLabel)}</td><td>${usd(tot(V.invoiced))}</td><td>${usd(tot(V.revenue))}</td><td>${usd(tot(cost))}</td><td>${usd(tot(V.profit))}</td><td>${usd(sm.outside)}</td></tr></tfoot></table></div></div>
       <div class="two" style="margin-top:12px">
-        <div class="card chart"><h2>Profit trend</h2>${profitChart}</div>
-        <div class="card chart"><h2>Cash collected</h2>${cashChart}</div>
+        ${card('Who owes you', a.owingClients.length ? `<div class="tbl"><table><thead><tr><th>Client</th><th>Billed</th><th>Paid</th><th>Owes</th></tr></thead><tbody>${a.owingClients.map((c) => `<tr><td>${esc(c.customer)}</td><td>${usd(c.billed)}</td><td>${usd(c.paid)}</td><td class="neg">${usd(c.balance)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nobody owes you anything.</div>')}
+        ${card('Top clients by cash paid', a.topClients.length ? `<div class="tbl"><table><thead><tr><th>Client</th><th>Jobs</th><th>Paid</th><th>Profit</th></tr></thead><tbody>${a.topClients.map((c) => `<tr><td>${esc(c.customer)}</td><td>${c.jobs}</td><td>${usd(c.paid)}</td><td>${usd(c.actualProfit)}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="margin:8px 0 0;font-size:13px">Biggest client is ${k.topClientShare.toFixed(0)}% of cash received.</p>` : '<div class="empty">No clients yet.</div>')}
       </div>
-      <div class="two" style="margin-top:12px">
-        <div class="card chart"><h2>Costs</h2>${costChart}</div>
-        ${card('Receivables ageing', C.hbars(agingRows, { color: '#b54708' }) + (a.agingJobs.length ? `<div style="margin-top:14px">${a.agingJobs.map((j) => `<div class="mini-row"><span>${esc(j.customer)} <small class="muted">${esc(j.id)}</small></span><strong>${usd(j.balance)} · ${j.age}d</strong></div>`).join('')}</div>` : '<p class="muted">Nothing outstanding.</p>'))}
-      </div>
-      <div class="two" style="margin-top:12px">
-        ${card('Top clients', a.topClients.length ? `<div class="tbl"><table><thead><tr><th>Client</th><th>Jobs</th><th>Billed</th><th>Owes</th></tr></thead><tbody>${a.topClients.map((c) => `<tr><td>${esc(c.customer)}</td><td>${c.jobs}</td><td>${usd(c.billed)}</td><td>${usd(c.balance)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No clients yet.</div>')}
-        ${card('Profitability by service', `<div class="tbl"><table><thead><tr><th>Service</th><th>Billed</th><th>Cost</th><th>Margin</th></tr></thead><tbody>${a.services.map((x) => `<tr><td>${esc(x.service)}<br><small class="muted">${x.jobs} job${x.jobs === 1 ? '' : 's'}</small></td><td>${usd(x.billed)}</td><td>${usd(x.cost)}</td><td>${x.margin.toFixed(0)}%</td></tr>`).join('')}</tbody></table></div>`)}
-      </div>
+      <div class="card" style="margin-top:12px"><h2>Profitability by service</h2><div class="tbl" style="margin-top:8px"><table><thead><tr><th>Service</th><th>Billed</th><th>Collected</th><th>Outside</th><th>Actual profit</th><th>Margin</th></tr></thead><tbody>${a.services.map((x) => `<tr><td>${esc(x.service)}<br><small class="muted">${x.jobs} job${x.jobs === 1 ? '' : 's'}</small></td><td>${usd(x.billed)}</td><td>${usd(x.paid)}</td><td>${usd(x.outside)}</td><td>${usd(x.actualProfit)}</td><td>${x.margin.toFixed(0)}%</td></tr>`).join('')}</tbody></table></div></div>
       <div class="two" style="margin-top:12px">
         ${card('How clients pay', C.hbars(a.methods.map((m) => ({ label: m.method, a: m.amount, text: usd(m.amount) })), { color: '#0069e0' }))}
         ${card('Where the money goes', C.hbars(a.expenseCategories.map((c) => ({ label: c.category, sub: `${c.count} expense${c.count === 1 ? '' : 's'}`, a: c.total, text: usd(c.total) })), { color: '#7a8da6' }))}
+      </div>
+      <div class="two" style="margin-top:12px">
+        ${card('Where clients come from', C.hbars(a.sources.map((x) => ({ label: x.label, sub: `${x.jobs} job${x.jobs === 1 ? '' : 's'}`, a: x.paid, text: usd(x.paid) })), { color: '#0148c2' }))}
+        ${card('Money you owe', C.hbars([['Not due yet', a.payAging.notDue], ['Overdue up to 30 days', a.payAging.d30], ['Overdue 31–60 days', a.payAging.d60], ['Overdue over 60 days', a.payAging.d60plus], ['No due date', a.payAging.noDate]].map(([label, v]) => ({ label, a: v, text: usd(v) })), { color: '#d97706' }) + `<div class="mini-row"><span>Renewals due in 90 days</span><strong>${usd(sm.renewalsDue90)}</strong></div><div class="mini-row"><span>Renewals overdue</span><strong>${usd(sm.renewalsOverdue)}</strong></div>`)}
       </div>`;
   }
 
@@ -388,6 +402,7 @@
     ui[key] = value; const el = $(id); const pos = el.selectionStart; render(); const n = $(id); n.focus(); try { n.setSelectionRange(pos, pos); } catch { /* ignore */ }
   }
   function bindPanel() {
+    bind('range', 'change', (e) => { ui.range = e.target.value; render(); });
     bind('jobQ', 'input', (e) => keepFocusRender('jobQ', 'jobQ', e.target.value));
     bind('jobFilter', 'change', (e) => { ui.jobFilter = e.target.value; render(); });
     bind('jobService', 'change', (e) => { ui.jobService = e.target.value; render(); });

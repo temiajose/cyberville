@@ -280,54 +280,73 @@ function nextMonths(from, count) {
 
 function buildAnalytics({ today, jobs, expenses, renewals, state }) {
   const dates = [];
-  jobs.forEach((j) => { if (j.orderDate) dates.push(j.orderDate); (j.payments || []).forEach((p) => dates.push(p.date)); });
-  expenses.forEach((e) => { if (e.date) dates.push(e.date); });
+  jobs.forEach((j) => { if (j.orderDate) dates.push(j.orderDate); (j.payments || []).forEach((p) => p.date && dates.push(p.date)); });
+  expenses.forEach((e) => { if (e.date) dates.push(e.date); (e.payments || []).forEach((p) => p.date && dates.push(p.date)); });
+  for (const list of Object.values(state.renewals || {})) for (const c of list) if (c.paidOn) dates.push(c.paidOn);
   const curMonth = today.slice(0, 7);
   const first = dates.length ? dates.sort()[0].slice(0, 7) : curMonth;
   const months = monthRange(first > curMonth ? curMonth : first, curMonth);
   const idx = Object.fromEntries(months.map((m, i) => [m, i]));
   const z = () => months.map(() => 0);
-  const invoiced = z(), cashIn = z(), projectCost = z(), opCost = z(), renewalIn = z();
+  const invoiced = z(), jobCash = z(), renewalIn = z(), costShare = z(), opPaid = z(), projectCostBilled = z(), opBilled = z();
   for (const j of jobs) {
-    if (j.orderDate && idx[j.orderDate.slice(0, 7)] !== undefined) {
-      invoiced[idx[j.orderDate.slice(0, 7)]] += j.billed;
-      projectCost[idx[j.orderDate.slice(0, 7)]] += j.expenses;
+    const ob = idx[(j.orderDate || '').slice(0, 7)];
+    if (ob !== undefined) { invoiced[ob] += j.billed; projectCostBilled[ob] += j.expenses; }
+    const ratio = j.billed > 0 ? Math.min(1, j.expenses / j.billed) : 0;
+    for (const p of j.payments) {
+      const k = idx[(p.date || '').slice(0, 7)];
+      if (k !== undefined) { jobCash[k] += p.amount; costShare[k] += p.amount * ratio; }
     }
-    for (const p of j.payments) { const k = idx[p.date.slice(0, 7)]; if (k !== undefined) cashIn[k] += p.amount; }
   }
-  for (const e of expenses) { const k = idx[(e.date || '').slice(0, 7)]; if (k !== undefined) opCost[k] += e.total; }
+  for (const e of expenses) {
+    const k = idx[(e.date || '').slice(0, 7)]; if (k !== undefined) opBilled[k] += e.total;
+    for (const p of e.payments || []) { const q = idx[(p.date || '').slice(0, 7)]; if (q !== undefined) opPaid[q] += p.amount; }
+  }
   for (const list of Object.values(state.renewals || {})) for (const c of list) { const k = idx[(c.paidOn || '').slice(0, 7)]; if (k !== undefined) renewalIn[k] += c.amount; }
-  const cost = months.map((_, i) => round2(projectCost[i] + opCost[i]));
-  const profit = months.map((_, i) => round2(invoiced[i] - cost[i]));
+  const revenue = months.map((_, i) => round2(jobCash[i] + renewalIn[i]));
+  const profit = months.map((_, i) => round2(jobCash[i] - costShare[i] + renewalIn[i] - opPaid[i]));
+  let ci = 0, cc = 0; // outstanding at month end = invoiced to date - job cash to date
+  const outside = months.map((_, i) => { ci += invoiced[i]; cc += jobCash[i]; return round2(Math.max(ci - cc, 0)); });
+  const cum = (arr) => { let t = 0; return arr.map((v) => (t = round2(t + v))); };
   const r2 = (a) => a.map(round2);
-  const series = { months, invoiced: r2(invoiced), cashIn: r2(cashIn), cost, profit, renewalIn: r2(renewalIn), projectCost: r2(projectCost), opCost: r2(opCost) };
-  const trend = { invoiced: linreg(series.invoiced), profit: linreg(series.profit), cashIn: linreg(series.cashIn) };
-  const ma = { invoiced: movingAvg(series.invoiced), profit: movingAvg(series.profit), cashIn: movingAvg(series.cashIn) };
-  const futureMonths = nextMonths(curMonth, 3);
-  const n = months.length;
-  const forecast = {
-    months: futureMonths,
-    invoiced: futureMonths.map((_, i) => Math.max(0, round2(trend.invoiced.intercept + trend.invoiced.slope * (n + i)))),
-    profit: futureMonths.map((_, i) => round2(trend.profit.intercept + trend.profit.slope * (n + i))),
+  const series = {
+    months, invoiced: r2(invoiced), revenue, jobCash: r2(jobCash), renewalIn: r2(renewalIn), costShare: r2(costShare), opPaid: r2(opPaid),
+    profit, outside, projectCostBilled: r2(projectCostBilled), opBilled: r2(opBilled),
+    cumInvoiced: cum(invoiced), cumRevenue: cum(revenue), cumProfit: cum(profit),
   };
-  // cumulative
-  let cum = 0; const cumulative = series.cashIn.map((v) => (cum = round2(cum + v)));
 
   const sum = (arr, f) => round2(arr.reduce((s, x) => s + f(x), 0));
   const billedTotal = sum(jobs, (j) => j.billed);
   const paidTotal = sum(jobs, (j) => j.paid);
-  const last = n - 1;
-  const mom = n >= 2 && series.invoiced[last - 1] > 0 ? round2(((series.invoiced[last] - series.invoiced[last - 1]) / series.invoiced[last - 1]) * 100) : null;
+  const projectedProfit = sum(jobs, (j) => j.projectedProfit);
+  const realizedProfit = sum(jobs, (j) => j.realizedProfit);
+  const renewalCollected = round2(renewalIn.reduce((a, b) => a + b, 0));
+  const opDisbursed = sum(expenses, (e) => e.paid);
+  const opPayables = sum(expenses, (e) => e.balance);
+  const actualRevenue = round2(paidTotal + renewalCollected);
+  const actualProfit = round2(realizedProfit + renewalCollected - opDisbursed);
+  const outsideNow = sum(jobs, (j) => j.balance);
+  const profitOutside = round2(projectedProfit - realizedProfit);
+  const renewalsDue90 = sum(renewals.filter((r) => r.daysLeft >= 0 && r.daysLeft <= 90), (r) => r.fee);
+  const renewalsOverdue = sum(renewals.filter((r) => r.daysLeft < 0), (r) => r.fee);
+
+  // average days from order to payment (weighted by amount)
+  let wDays = 0, wAmt = 0;
+  for (const j of jobs) for (const p of j.payments) { if (j.orderDate && p.date) { wDays += Math.max(0, daysBetween(j.orderDate, p.date)) * p.amount; wAmt += p.amount; } }
+  const avgDaysToPay = wAmt ? Math.round(wDays / wAmt) : null;
 
   // clients
   const cl = {};
   for (const j of jobs) {
     const k = j.customer;
-    cl[k] = cl[k] || { customer: k, jobs: 0, billed: 0, paid: 0, balance: 0, profit: 0 };
+    cl[k] = cl[k] || { customer: k, jobs: 0, billed: 0, paid: 0, balance: 0, profit: 0, actualProfit: 0 };
     cl[k].jobs += 1; cl[k].billed = round2(cl[k].billed + j.billed); cl[k].paid = round2(cl[k].paid + j.paid);
-    cl[k].balance = round2(cl[k].balance + j.balance); cl[k].profit = round2(cl[k].profit + j.projectedProfit);
+    cl[k].balance = round2(cl[k].balance + j.balance); cl[k].profit = round2(cl[k].profit + j.projectedProfit); cl[k].actualProfit = round2(cl[k].actualProfit + j.realizedProfit);
   }
-  const topClients = Object.values(cl).sort((a, b) => b.billed - a.billed).slice(0, 8);
+  const allClients = Object.values(cl);
+  const topClients = allClients.slice().sort((a, b) => b.paid - a.paid).slice(0, 8);
+  const topShare = paidTotal && topClients.length ? round2((topClients[0].paid / paidTotal) * 100) : 0;
+  const owingClients = allClients.filter((c) => c.balance > 0).sort((a, b) => b.balance - a.balance);
 
   // receivable aging
   const aging = { current: 0, d31: 0, d61: 0, d90: 0 };
@@ -337,23 +356,29 @@ function buildAnalytics({ today, jobs, expenses, renewals, state }) {
     const base = j.deliveryDate || j.orderDate; const age = base ? daysBetween(base, today) : 0;
     const key = age <= 30 ? 'current' : age <= 60 ? 'd31' : age <= 90 ? 'd61' : 'd90';
     aging[key] = round2(aging[key] + j.balance);
-    agingJobs.push({ id: j.id, customer: j.customer, balance: j.balance, age });
+    agingJobs.push({ id: j.id, customer: j.customer, balance: j.balance, age, service: j.service, status: j.status });
   }
   agingJobs.sort((a, b) => b.age - a.age);
 
-  // service profitability
+  // service profitability (actual = what has really been earned so far)
   const sv = {};
   for (const j of jobs) {
     const k = j.service || 'Other';
-    sv[k] = sv[k] || { service: k, jobs: 0, billed: 0, paid: 0, cost: 0 };
-    sv[k].jobs += 1; sv[k].billed = round2(sv[k].billed + j.billed); sv[k].paid = round2(sv[k].paid + j.paid); sv[k].cost = round2(sv[k].cost + j.expenses);
+    sv[k] = sv[k] || { service: k, jobs: 0, billed: 0, paid: 0, outside: 0, cost: 0, actualProfit: 0 };
+    sv[k].jobs += 1; sv[k].billed = round2(sv[k].billed + j.billed); sv[k].paid = round2(sv[k].paid + j.paid); sv[k].outside = round2(sv[k].outside + j.balance);
+    sv[k].cost = round2(sv[k].cost + j.expenses); sv[k].actualProfit = round2(sv[k].actualProfit + j.realizedProfit);
   }
-  const services = Object.values(sv).map((x) => ({ ...x, profit: round2(x.billed - x.cost), margin: x.billed ? round2(((x.billed - x.cost) / x.billed) * 100) : 0 })).sort((a, b) => b.billed - a.billed);
+  const services = Object.values(sv).map((x) => ({ ...x, profit: round2(x.billed - x.cost), margin: x.billed ? round2(((x.billed - x.cost) / x.billed) * 100) : 0 })).sort((a, b) => b.paid - a.paid);
 
-  // payment methods (jobs)
+  // payment methods (jobs + renewals)
   const pm = {};
   for (const j of jobs) for (const p of j.payments) { const k = p.method || 'Unspecified'; pm[k] = round2((pm[k] || 0) + p.amount); }
+  for (const list of Object.values(state.renewals || {})) for (const c of list) { const k = c.method || 'Unspecified'; pm[k] = round2((pm[k] || 0) + c.amount); }
   const methods = Object.entries(pm).map(([method, amount]) => ({ method, amount })).sort((a, b) => b.amount - a.amount);
+
+  // business types / sources (jobs billed)
+  const group = (key) => { const m = {}; for (const j of jobs) { const k = (j[key] || '').trim() || 'Not set'; m[k] = m[k] || { label: k, jobs: 0, paid: 0 }; m[k].jobs += 1; m[k].paid = round2(m[k].paid + j.paid); } return Object.values(m).sort((a, b) => b.paid - a.paid); };
+  const sources = group('source');
 
   // expenses
   const ec = {};
@@ -369,7 +394,7 @@ function buildAnalytics({ today, jobs, expenses, renewals, state }) {
     else payAging.d60plus = round2(payAging.d60plus + e.balance);
   }
 
-  // renewals forecast, next 12 months
+  // renewals due next 12 months (used by the Renewals tab)
   const fm = nextMonths(curMonth, 12); fm.unshift(curMonth);
   const renewalForecast = fm.map((m) => ({ month: m, amount: 0, count: 0 }));
   let overdueAmount = 0;
@@ -381,19 +406,26 @@ function buildAnalytics({ today, jobs, expenses, renewals, state }) {
   }
 
   const delivered = jobs.filter((j) => j.status === 'Delivered');
+  const summary = {
+    invoiced: billedTotal, actualRevenue, jobCash: paidTotal, renewalCollected,
+    costOfSales: round2(paidTotal - realizedProfit), realizedProfit, opDisbursed, actualProfit,
+    outside: outsideNow, profitOutside, projectedProfit, opPayables,
+    renewalsDue90, renewalsOverdue, avgDaysToPay,
+    actualMargin: actualRevenue ? round2((actualProfit / actualRevenue) * 100) : 0,
+    collectionRate: billedTotal ? round2((paidTotal / billedTotal) * 100) : 0,
+    outsideShare: billedTotal ? round2((outsideNow / billedTotal) * 100) : 0,
+  };
   return {
-    series, trend, ma, forecast, cumulative,
+    series, summary,
     kpis: {
       avgJobValue: jobs.length ? round2(billedTotal / jobs.length) : 0,
-      collectionRate: billedTotal ? round2((paidTotal / billedTotal) * 100) : 0,
+      collectionRate: summary.collectionRate,
       grossMargin: billedTotal ? round2(((billedTotal - sum(jobs, (j) => j.expenses)) / billedTotal) * 100) : 0,
-      momInvoiced: mom,
       deliveredRate: jobs.length ? round2((delivered.length / jobs.length) * 100) : 0,
-      thisMonthInvoiced: series.invoiced[last] || 0, thisMonthCash: series.cashIn[last] || 0,
-      slopeInvoiced: trend.invoiced.slope, slopeProfit: trend.profit.slope,
-      renewalRevenueLifetime: round2(series.renewalIn.reduce((a, b) => a + b, 0)),
+      topClientShare: topShare, jobCount: jobs.length, clientCount: allClients.length,
+      renewalRevenueLifetime: renewalCollected,
     },
-    topClients, aging, agingJobs: agingJobs.slice(0, 8), services, methods, expenseCategories, payAging,
+    topClients, owingClients, aging, agingJobs: agingJobs.slice(0, 10), services, methods, sources, expenseCategories, payAging,
     renewalForecast, renewalOverdueAmount: overdueAmount,
   };
 }

@@ -17,7 +17,7 @@
     const labels = (opts.labels || []).concat(opts.futureLabels || []);
     const n = labels.length;
     if (!n) return '<div class="empty">Not enough data yet.</div>';
-    const W = 680, H = opts.height || 230, pl = 46, pr = 10, pt = 12, pb = 30;
+    const narrow = window.innerWidth < 600; const W = narrow ? 360 : 680, H = opts.height || (narrow ? 220 : 250), pl = 46, pr = 10, pt = 12, pb = 30;
     const all = [];
     opts.series.forEach((s) => s.values.forEach((v) => { if (v !== null && v !== undefined) all.push(v); }));
     let max = Math.max(0, ...all), min = Math.min(0, ...all);
@@ -38,7 +38,7 @@
       const fx = pl + step * (opts.labels || []).length;
       out += `<rect x="${fx}" y="${pt}" width="${W - pr - fx}" height="${H - pt - pb}" fill="#eaf2fd" opacity=".6"/><text x="${fx + 6}" y="${pt + 12}" font-size="10" fill="#4a5c73">forecast</text>`;
     }
-    const every = n > 14 ? Math.ceil(n / 12) : 1;
+    const every = Math.max(1, Math.ceil(n / Math.floor((W - pl - pr) / 46)));
     labels.forEach((m, i) => { if (i % every === 0) out += `<text x="${x(i)}" y="${H - 10}" font-size="11" text-anchor="middle" fill="#4a5c73">${esc(opts.label ? opts.label(m) : monthLabel(m))}</text>`; });
     bars.forEach((s, bi) => {
       s.values.forEach((v, i) => {
@@ -51,8 +51,12 @@
     opts.series.filter((s) => s.type === 'line').forEach((s) => {
       const pts = [];
       s.values.forEach((v, i) => { if (v !== null && v !== undefined) pts.push([x(i), y(v)]); });
+      if (s.fill && pts.length > 1) out += `<polygon fill="${s.color}" opacity=".10" points="${pts[0][0]},${y(0)} ${pts.map((p) => p.join(',')).join(' ')} ${pts[pts.length - 1][0]},${y(0)}"/>`;
       if (pts.length > 1) out += `<polyline fill="none" stroke="${s.color}" stroke-width="2.4" ${s.dash ? 'stroke-dasharray="6 5"' : ''} stroke-linecap="round" stroke-linejoin="round" points="${pts.map((p) => p.join(',')).join(' ')}"/>`;
-      if (!s.dash) pts.forEach((p) => { out += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${s.color}"/>`; });
+      if (!s.dash && !s.noDots) {
+        let k = 0;
+        s.values.forEach((v, i) => { if (v === null || v === undefined) return; const p = pts[k++]; out += `<circle cx="${p[0]}" cy="${p[1]}" r="${pts.length > 18 ? 2.2 : 3.4}" fill="#fff" stroke="${s.color}" stroke-width="2"><title>${esc(s.name)} ${esc(opts.label ? opts.label(labels[i]) : monthLabel(labels[i]))}: ${money0(v)}</title></circle>`; });
+      }
     });
     return out + '</svg>';
   }
@@ -70,5 +74,27 @@
       <strong class="num">${esc(r.text)}</strong></div>`).join('')}</div>`;
   }
 
-  window.CVA_CHARTS = { chart, legend, hbars, monthLabel, money0 };
+  /** least-squares line through the points; returns { slope, fit } */
+  function linreg(ys) {
+    const n = ys.length;
+    if (n < 2) return { slope: 0, fit: ys.slice() };
+    const mx = (n - 1) / 2, my = ys.reduce((a, b) => a + b, 0) / n;
+    let num = 0, den = 0;
+    ys.forEach((y, x) => { num += (x - mx) * (y - my); den += (x - mx) ** 2; });
+    const slope = den ? num / den : 0, b = my - slope * mx;
+    return { slope, fit: ys.map((_, x) => b + slope * x) };
+  }
+  function movingAvg(ys, w = 3) { return ys.map((_, i) => { const p = ys.slice(Math.max(0, i - w + 1), i + 1); return p.reduce((a, b) => a + b, 0) / p.length; }); }
+
+  /** one metric as a line with a straight trendline through it (no bars, no forecast) */
+  function trendLine({ title, labels, values, color, name, fill = true, avg = false, height }) {
+    const t = linreg(values);
+    const series = [{ type: 'line', name, color, values, fill }];
+    if (avg && values.length > 2) series.push({ type: 'line', name: '3-month average', color: '#7a8da6', values: movingAvg(values), noDots: true });
+    series.push({ type: 'line', name: 'Trendline', color: '#b54708', dash: true, values: t.fit });
+    const items = [{ name, color }, ...(avg && values.length > 2 ? [{ name: '3-month average', color: '#7a8da6' }] : []), { name: 'Trendline', color: '#b54708', dash: true }];
+    return { svg: chart({ title, labels, series, height }) + legend(items), slope: t.slope };
+  }
+
+  window.CVA_CHARTS = { chart, legend, hbars, monthLabel, money0, linreg, movingAvg, trendLine };
 })();
